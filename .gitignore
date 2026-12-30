@@ -1,0 +1,5 @@
+# Local reference copy of a third-party game. All rights reserved by its author.
+# Never commit or push it.
+index.html
+
+.DS_Store
