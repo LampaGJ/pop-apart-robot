@@ -15,6 +15,7 @@ The repository is public on GitHub as `pop-apart-robot`. The local folder keeps 
 - Run: `open pop-apart-robot.html` (any modern browser; `ctx.roundRect` needs Chrome 99+ or Safari 16+).
 - Syntax check: `sed -n '/^<script>$/,/^<\/script>$/p' pop-apart-robot.html | sed '1d;$d' > /tmp/par.js && node --check /tmp/par.js`
 - There is no build, lint or test suite.
+- Deploy: every push to `main` runs `.github/workflows/pages.yml`, which copies `pop-apart-robot.html` to `index.html` in the site artifact and publishes it with GitHub Pages. Watch a run with `gh run watch`. Do not add a root `index.html` to the repository: that name is gitignored (see above), so the workflow creates it at deploy time.
 
 ## Architecture of `pop-apart-robot.html`
 

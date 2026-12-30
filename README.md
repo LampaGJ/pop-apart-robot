@@ -2,7 +2,11 @@
 
 A take-apart toy for kids on a multi-touch screen. Touch the robot and a part pops off. Drag the part, throw it, and paint with it. Press the wrench and the robot builds itself again.
 
-## Run it
+## Play it
+
+**[Play Pop-Apart Robot in your browser](https://lampagj.github.io/pop-apart-robot/)**
+
+## Run it yourself
 
 Open `pop-apart-robot.html` in a modern browser (Chrome 99 or later, Safari 16 or later). There is nothing to install and nothing to build.
 
