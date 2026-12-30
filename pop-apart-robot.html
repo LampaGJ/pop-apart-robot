@@ -7,19 +7,32 @@
 <style>
 html,body{margin:0;height:100%;background:#1b1b2f;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
-canvas{display:block;width:1920px;height:1080px;touch-action:none}
-button{position:absolute;bottom:30px;width:160px;height:160px;border-radius:40px;border:8px solid #2b2b3a;font-size:84px;line-height:1;background:#fff;touch-action:none;padding:0}
-#fix{right:30px}#wipe{right:220px}
+#c{display:block;width:1920px;height:1080px;touch-action:none}
+button{position:absolute;border:8px solid #2b2b3a;background:#fff;touch-action:none;padding:0}
 button:active{transform:scale(.9)}
+.tool{top:30px;width:160px;height:160px;border-radius:40px;font-size:84px;line-height:1;z-index:2}
+#toggle{left:30px}#fix{right:30px}#wipe{right:220px}
+#shelf{position:absolute;inset:0;z-index:1;background:rgba(27,27,47,.92)}
+#shelf[hidden]{display:none}
+#grid{position:absolute;left:119px;top:215px;display:grid;grid-template-columns:repeat(7,230px);grid-auto-rows:196px;gap:12px;max-height:820px;overflow-y:auto}
+.tile{position:static;width:230px;height:196px;border-radius:30px;display:flex;align-items:center;justify-content:center}
+.tile.current{background:#ffe66d;border-color:#ff922b;border-width:12px}
+.tile canvas{display:block;width:200px;height:170px}
 </style>
 </head>
 <body>
 <div id="stage"><canvas id="c" width="1920" height="1080"></canvas>
-<button id="wipe" aria-label="Wipe paint">🧽</button><button id="fix" aria-label="Rebuild robot">🔧</button></div>
+<div id="shelf" hidden><div id="grid"></div></div>
+<button id="toggle" class="tool" aria-label="Shelf">🧩</button><button id="wipe" class="tool" aria-label="Wipe paint">🧽</button><button id="fix" class="tool" aria-label="Rebuild">🔧</button></div>
+<script src="engine.js"></script>
+<!-- object files: one script tag per line, shelf order -->
+<script src="objects/robot.js"></script>
+<!-- end of object files -->
 <script>
-const W=1920,H=1080,FLOOR=1040;
+const {W,H,FLOOR}=PopApart;
 const stage=document.getElementById('stage'),cv=document.getElementById('c'),ctx=cv.getContext('2d');
-// Paint layer: every drag leaves a stroke here; it is drawn under the robot each frame.
+const shelf=document.getElementById('shelf'),grid=document.getElementById('grid');
+// Paint layer: every drag leaves a stroke here; it is drawn under the object each frame.
 const paint=document.createElement('canvas');paint.width=W;paint.height=H;
 const pc=paint.getContext('2d');pc.lineCap='round';pc.lineJoin='round';pc.globalAlpha=.85;
 
@@ -28,100 +41,71 @@ function fit(){const s=Math.min(innerWidth/W,innerHeight/H);
   stage.style.transform=`translate(${(innerWidth-W*s)/2}px,${(innerHeight-H*s)/2}px) scale(${s})`;}
 addEventListener('resize',fit);fit();
 
-// Robot parts, listed back to front. hx/hy is the home (assembled) centre.
-const R='#ff6b6b',B='#4d96ff',G='#6bcb77',Y='#ffd93d',O='#ff922b';
-const box=(x,y,w,h,c)=>({hx:x,hy:y,w,h,c});
-const ball=(x,y,r,c,eye)=>({hx:x,hy:y,r,w:r*2,h:r*2,c,eye});
-const parts=[
-  box(880,860,90,200,B),box(1040,860,90,200,B),box(870,985,150,56,R),box(1050,985,150,56,R),
-  box(720,600,90,260,G),box(1200,600,90,260,G),ball(720,750,52,R),ball(1200,750,52,R),
-  box(790,350,44,110,B),box(1130,350,44,110,B),box(960,205,22,90,'#999'),
-  box(960,620,360,320,Y),box(960,690,230,110,'#fff'),ball(880,550,32,R),ball(960,550,32,B),ball(1040,550,32,G),
-  box(960,350,300,220,O),box(960,415,150,34,'#2b2b3a'),ball(890,325,42,'#fff',1),ball(1030,325,42,'#fff',1),
-  ball(960,145,38,R)];
-for(const p of parts)Object.assign(p,{x:p.hx,y:p.hy,a:0,vx:0,vy:0,va:0,z:0,at:true,held:false,back:false});
-let zc=0;
-// Attached parts keep list order; loose parts stack by most recent grab.
-const order=()=>[...parts].sort((a,b)=>(a.at?0:a.z)-(b.at?0:b.z));
-
-function hit(x,y){const o=order();
-  for(let i=o.length-1;i>=0;i--){const p=o[i];if(p.held)continue;
-    const dx=x-p.x,dy=y-p.y,c=Math.cos(-p.a),s=Math.sin(-p.a),lx=dx*c-dy*s,ly=dx*s+dy*c,pad=24;
-    if(p.r?lx*lx+ly*ly<(p.r+pad)**2:Math.abs(lx)<p.w/2+pad&&Math.abs(ly)<p.h/2+pad)return p;}
-  return null;}
-
-// Sound and sparks.
-let ac;const sparks=[];
+// Sound.
+let ac;
 function pop(){if(!ac)return;const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='triangle';
   o.frequency.setValueAtTime(400+Math.random()*500,t);o.frequency.exponentialRampToValueAtTime(90,t+.18);
   g.gain.setValueAtTime(.3,t);g.gain.exponentialRampToValueAtTime(.001,t+.2);
   o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.21);}
-function burst(x,y,c){for(let i=0;i<14;i++){const a=Math.random()*6.28,s=200+Math.random()*500;
-  sparks.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.6,c});}}
 
 // Multi-touch: one grab per pointerId. A grab holds a part, or paints a rainbow line on empty space.
-const grabs=new Map();
+let world;
+const hues=new Map();
 function pos(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height];}
 cv.addEventListener('pointerdown',e=>{e.preventDefault();
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();}catch(_){}
-  const[x,y]=pos(e),p=hit(x,y);
   try{cv.setPointerCapture(e.pointerId);}catch(_){}
-  if(p){if(p.at){p.at=false;pop();burst(p.x,p.y,p.c);p.vx=(Math.random()-.5)*700;p.vy=-600;}
-    else{p.vx=p.vy=0;}
-    p.held=true;p.back=false;p.z=++zc;}
-  grabs.set(e.pointerId,{p,x,y,ox:p?p.x-x:0,oy:p?p.y-y:0,t:performance.now(),moved:false,hue:Math.random()*360});});
-cv.addEventListener('pointermove',e=>{const g=grabs.get(e.pointerId);if(!g)return;
-  const[x,y]=pos(e),now=performance.now(),dt=Math.max(now-g.t,1)/1000;
-  pc.strokeStyle=g.p?g.p.c:`hsl(${g.hue+=4},90%,60%)`;pc.lineWidth=g.p?36:24;
-  pc.beginPath();pc.moveTo(g.x+g.ox,g.y+g.oy);pc.lineTo(x+g.ox,y+g.oy);pc.stroke();
-  if(g.p){const p=g.p;p.x=x+g.ox;p.y=y+g.oy;
-    if(!g.moved){p.vx=p.vy=0;}
-    p.vx=p.vx*.5+(x-g.x)/dt*.5;p.vy=p.vy*.5+(y-g.y)/dt*.5;}
-  g.x=x;g.y=y;g.t=now;g.moved=true;});
-function drop(e){const g=grabs.get(e.pointerId);if(!g)return;grabs.delete(e.pointerId);
-  if(g.p){const p=g.p;p.held=false;p.va=(Math.random()-.5)*8;
-    if(g.moved&&performance.now()-g.t>80)p.vx=p.vy=0;
-    p.vx=Math.max(-3000,Math.min(3000,p.vx));p.vy=Math.max(-3000,Math.min(3000,p.vy));}}
+  hues.set(e.pointerId,Math.random()*360);
+  if(PopApart.pointerDown(world,e.pointerId,...pos(e),performance.now()).popped)pop();});
+cv.addEventListener('pointermove',e=>{
+  const s=PopApart.pointerMove(world,e.pointerId,...pos(e),performance.now());if(!s)return;
+  let color=s.color;
+  if(!color){const hue=hues.get(e.pointerId)+4;hues.set(e.pointerId,hue);color=`hsl(${hue},90%,60%)`;}
+  pc.strokeStyle=color;pc.lineWidth=s.width;
+  pc.beginPath();pc.moveTo(s.x0,s.y0);pc.lineTo(s.x1,s.y1);pc.stroke();});
+function drop(e){hues.delete(e.pointerId);PopApart.pointerUp(world,e.pointerId,performance.now());}
 cv.addEventListener('pointerup',drop);cv.addEventListener('pointercancel',drop);
 addEventListener('contextmenu',e=>e.preventDefault());
 
-document.getElementById('fix').addEventListener('pointerdown',e=>{e.preventDefault();
-  for(const p of parts)if(!p.at&&!p.held)p.back=true;});
-document.getElementById('wipe').addEventListener('pointerdown',e=>{e.preventDefault();pc.clearRect(0,0,W,H);});
+// Shelf: one picture tile per registered object.
+function show(def){
+  world=PopApart.createWorld(def);hues.clear();
+  for(const t of grid.children)t.classList.toggle('current',t.dataset.id===def.id);}
+function openShelf(open){
+  if(open)for(const id of hues.keys())PopApart.pointerUp(world,id,performance.now());
+  if(open)hues.clear();
+  shelf.hidden=!open;cv.style.pointerEvents=open?'none':'';}
+function thumbnail(def){
+  const c=document.createElement('canvas');c.width=200;c.height=170;
+  const t=c.getContext('2d'),b=PopApart.bounds(def),s=Math.min(180/(b.x1-b.x0),150/(b.y1-b.y0));
+  t.translate(c.width/2,c.height/2);t.scale(s,s);t.translate(-(b.x0+b.x1)/2,-(b.y0+b.y1)/2);
+  PopApart.drawDef(t,def);return c;}
+for(const def of PopApart.objects){
+  const tile=document.createElement('button');tile.className='tile';tile.dataset.id=def.id;
+  tile.setAttribute('aria-label',def.name);tile.append(thumbnail(def));
+  tile.addEventListener('pointerdown',e=>{e.preventDefault();show(def);openShelf(false);});
+  grid.append(tile);}
 
-function step(dt){
-  for(const p of parts){if(p.at||p.held)continue;
-    if(p.back){const k=Math.min(1,dt*6);p.x+=(p.hx-p.x)*k;p.y+=(p.hy-p.y)*k;p.a-=p.a*k;
-      if(Math.hypot(p.hx-p.x,p.hy-p.y)<3){Object.assign(p,{x:p.hx,y:p.hy,a:0,vx:0,vy:0,va:0,at:true,back:false});pop();}
-      continue;}
-    p.vy+=1800*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.a+=p.va*dt;
-    const ca=Math.abs(Math.cos(p.a)),sa=Math.abs(Math.sin(p.a));
-    const ex=p.r||ca*p.w/2+sa*p.h/2,ey=p.r||sa*p.w/2+ca*p.h/2;
-    if(p.y+ey>FLOOR){p.y=FLOOR-ey;p.vy=p.vy>250?p.vy*-.45:0;p.vx*=.8;p.va*=.7;
-      const q=Math.PI/2;p.a+=(Math.round(p.a/q)*q-p.a)*.2;}
-    if(p.x-ex<0){p.x=ex;p.vx=Math.abs(p.vx)*.6;}
-    if(p.x+ex>W){p.x=W-ex;p.vx=-Math.abs(p.vx)*.6;}
-    if(p.y-ey<0){p.y=ey;p.vy=Math.abs(p.vy)*.6;}}
-  for(let i=sparks.length-1;i>=0;i--){const s=sparks[i];s.vy+=900*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;s.l-=dt;if(s.l<=0)sparks.splice(i,1);}}
+const press=(id,action)=>document.getElementById(id).addEventListener('pointerdown',e=>{e.preventDefault();action();});
+press('toggle',()=>openShelf(shelf.hidden));
+press('fix',()=>PopApart.rebuild(world));
+press('wipe',()=>pc.clearRect(0,0,W,H));
 
-function shape(p,x,y,a,alpha){ctx.save();ctx.globalAlpha=alpha;ctx.translate(x,y);ctx.rotate(a);
-  ctx.fillStyle=p.c;ctx.strokeStyle='#2b2b3a';ctx.lineWidth=7;ctx.beginPath();
-  if(p.r)ctx.arc(0,0,p.r,0,7);else ctx.roundRect(-p.w/2,-p.h/2,p.w,p.h,Math.min(22,p.w/2,p.h/2));
-  ctx.fill();ctx.stroke();
-  if(p.eye){ctx.fillStyle='#2b2b3a';ctx.beginPath();ctx.arc(0,4,p.r*.45,0,7);ctx.fill();}
-  ctx.restore();}
+const params=new URLSearchParams(location.search);
+show(PopApart.get(params.get('object'))||PopApart.objects[0]);
+if(params.get('shelf')==='1')openShelf(true);
+
 function draw(){
   const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#bfe9ff');g.addColorStop(1,'#fff3c4');
   ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
   ctx.fillStyle='#8fd694';ctx.fillRect(0,FLOOR,W,H-FLOOR);
   ctx.drawImage(paint,0,0);
-  for(const p of parts)if(!p.at)shape(p,p.hx,p.hy,0,.12);   // ghost of the home slot
-  for(const p of order())shape(p,p.x,p.y,p.a,1);
-  for(const s of sparks){ctx.globalAlpha=Math.max(s.l/.6,0);ctx.fillStyle=s.c;ctx.beginPath();ctx.arc(s.x,s.y,10,0,7);ctx.fill();}
-  ctx.globalAlpha=1;}
+  PopApart.draw(ctx,world);}
 
 let last=performance.now();
-function frame(now){const dt=Math.min(Math.max(now-last,0)/1000,.033);last=now;step(dt);draw();requestAnimationFrame(frame);}
+function frame(now){const dt=Math.min(Math.max(now-last,0)/1000,.033);last=now;
+  for(let n=PopApart.step(world,dt).homed;n>0;n--)pop();
+  draw();requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
 </script>
 </body>
