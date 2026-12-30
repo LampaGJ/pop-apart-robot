@@ -20,3 +20,9 @@ Every finger works on its own, so several kids can play at once. The screen has 
 ## Status
 
 This is a first version. The layout is fixed at 1920×1080 and scales to fit the window. The whole app is one HTML file with original code and art and no dependencies.
+
+## Read more
+
+- [What it does](docs/public/what-it-does.md): what a player can do, an example, and the limits.
+- [How we built it](docs/public/how-we-built-it.md): the build story and its trade-offs.
+- [The Claude Code setup](docs/public/claude-code-setup.md): the rules, checks and helpers behind it.
