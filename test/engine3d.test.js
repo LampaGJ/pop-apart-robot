@@ -1,14 +1,15 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { THREE, RoundedBoxGeometry, RAPIER } = require('../vendor/pop-apart-vendor.js');
+const vendor = require('../vendor/pop-apart-vendor.js');
+const { THREE, RAPIER } = vendor;
 const PopApart3D = require('../engine3d.js');
 
 const c = '#4d96ff';
 // An outline with no symmetry, so a flipped or mirrored prism cannot pass.
 const WEDGE = [[-80, 40], [100, 40], [100, -20], [-30, -90]];
 const viewOf = (...parts) => {
-  const view = PopApart3D.createView({ THREE, RoundedBoxGeometry, def: { id: 'x', name: 'X', group: 'thing', parts } });
+  const view = PopApart3D.createView({ ...vendor, def: { id: 'x', name: 'X', group: 'thing', parts } });
   view.scene.updateMatrixWorld(true);
   return view;
 };
@@ -94,11 +95,10 @@ const STAGE = [1920, 1080];
 const FRAME = 1 / 60;
 const ball = (x, y, z = 0, r = 50) => ({ s: 'ball', x, y, r, z, c });
 
-const play = async (t, ...parts) => {
+const play = (t, ...parts) => playWith(t, () => 0.5, ...parts);
+const playWith = async (t, random, ...parts) => {
   await RAPIER.init();
-  const game = PopApart3D.createGame({
-    THREE, RoundedBoxGeometry, RAPIER, def: { id: 'x', name: 'X', group: 'thing', parts }, random: () => 0.5,
-  });
+  const game = PopApart3D.createGame({ ...vendor, def: { id: 'x', name: 'X', group: 'thing', parts }, random });
   t.after(() => game.dispose());
   return game;
 };
@@ -111,9 +111,24 @@ const centre = (game, i) => onScreen(game, game.parts[i].mesh.position);
 const place = (part) => part.mesh.position.toArray();
 const run = (game, seconds) => { for (let n = Math.round(seconds / FRAME); n > 0; n--) game.step(FRAME); };
 const lowest = (part) => new THREE.Box3().setFromObject(part.mesh, true).min.y;
+// Events with each part as its index: a failed assert would otherwise print the whole scene.
+const named = (game, { events }) => events.map((e) => ({ ...e, part: game.parts.indexOf(e.part) }));
+const types = ({ events }) => events.map((e) => e.type);
+// A finger goes down on part i and pulls it off; it ends where it went down, with the part in hand.
+const pull = (game, id, i, nowMs = 0) => {
+  const [x, y] = centre(game, i), down = game.pointerDown(id, x, y, nowMs);
+  const moved = game.pointerMove(id, x + 0.05, y, nowMs);
+  game.pointerMove(id, x, y, nowMs);
+  return { part: down.part, events: [...down.events, ...moved.events] };
+};
+// A tap at a point of the screen, by default the middle of part i.
+const bonk = (game, i, at = centre(game, i)) => {
+  const down = game.pointerDown(9, ...at, 0);
+  return { ...down, events: [...down.events, ...game.pointerUp(9, 50).events] };
+};
 // Pops part i, holds it still for longer than the rest time, and lets it go with no speed.
 const popGently = (game, i, at = centre(game, i)) => {
-  game.pointerDown(1, ...centre(game, i), 0);
+  pull(game, 1, i);
   game.pointerMove(1, ...at, 16);
   game.pointerUp(1, 500);
 };
@@ -124,13 +139,14 @@ const assertInArena = (game, part) => {
     && b.min.z >= z0 - slack && b.max.z <= z1 + slack, `${JSON.stringify(b)} leaves ${JSON.stringify(game.arena)}`);
 };
 
-test('a touch pops an attached part loose, holds it, and throws short-lived sparks', async (t) => {
+test('a pull pops an attached part off whole, holds it, and throws short-lived sparks', async (t) => {
   const game = await play(t, ball(960, 540), ball(700, 540));
   const solids = () => { let n = 0; game.view.scene.traverse((o) => { if (o.isMesh) n++; }); return n; };
   const before = solids(), home = place(game.parts[0]);
-  const { part, popped } = game.pointerDown(1, ...centre(game, 0), 0);
-  assert.strictEqual(part, game.parts[0]);
-  assert.deepStrictEqual([popped, part.at, part.held, game.loose()], [true, false, true, 1]);
+  const pulled = pull(game, 1, 0), { part } = pulled;
+  assert.ok(part === game.parts[0]);
+  assert.deepStrictEqual(named(game, pulled), [{ type: 'pop', part: 0, material: 'plastic' }]);
+  assert.deepStrictEqual([part.at, part.held, part.health, part.stage, game.loose()], [false, true, 1, 'whole', 1]);
   assert.ok(solids() > before, 'no sparks');
   run(game, 1);
   assert.strictEqual(solids(), before, 'sparks stay');
@@ -139,14 +155,14 @@ test('a touch pops an attached part loose, holds it, and throws short-lived spar
 
 test('a touch on empty sky takes nothing', async (t) => {
   const game = await play(t, ball(960, 540));
-  assert.deepStrictEqual(game.pointerDown(1, -0.8, 0.8, 0), { part: null, popped: false });
+  assert.deepStrictEqual(game.pointerDown(1, -0.8, 0.8, 0), { part: null, chunk: null, events: [] });
   assert.strictEqual(game.loose(), 0);
 });
 
 test('where parts overlap on screen the touch takes the nearer one that no finger holds', async (t) => {
   const game = await play(t, ball(960, 540, 150, 40), ball(960, 540, -150, 90));
   const aim = centre(game, 0);
-  assert.strictEqual(game.pointerDown(1, ...aim, 0).part, game.parts[0]);
+  assert.strictEqual(pull(game, 1, 0).part, game.parts[0]);
   assert.strictEqual(game.pointerDown(2, ...aim, 0).part, game.parts[1]);
 });
 
@@ -172,8 +188,8 @@ test('two fingers hold two parts and each moves only its own', async (t) => {
   const game = await play(t, ball(700, 540), ball(1100, 540));
   const [a, b] = game.parts;
   const aim = centre(game, 0);
-  game.pointerDown(1, ...aim, 0);
-  game.pointerDown(2, ...centre(game, 1), 0);
+  pull(game, 1, 0);
+  pull(game, 2, 1);
   const before = [place(a), place(b)];
   game.pointerMove(1, aim[0] - 0.1, aim[1], 16);
   game.step(FRAME);
@@ -183,8 +199,8 @@ test('two fingers hold two parts and each moves only its own', async (t) => {
 
 test('a finger that touches twice without a release holds only the second part', async (t) => {
   const game = await play(t, ball(700, 540), ball(1100, 540));
-  game.pointerDown(1, ...centre(game, 0), 0);
-  game.pointerDown(1, ...centre(game, 1), 10);
+  pull(game, 1, 0);
+  pull(game, 1, 1, 10);
   assert.deepStrictEqual(game.parts.map((p) => p.held), [false, true]);
 });
 
@@ -226,10 +242,6 @@ test('a release throws with the speed of the finger', async (t) => {
     const d = await throwIt(6, 300)(t);
     assert.ok(Math.hypot(d.x, d.z) < 0.01 && d.y < 0, `moved ${d.toArray()}`);
   });
-  await t.test('a tap kicks the part up and toward the viewer', async (t) => {
-    const d = await throwIt(0, 100)(t);
-    assert.ok(d.y > 0.2 && d.z > 0.05, `moved ${d.toArray()}`);
-  });
   await t.test('no throw is faster than 30 units a second', async (t) => {
     const game = await play(t, ball(1200, 540));
     const [x, y] = centre(game, 0), { mesh } = game.parts[0];
@@ -269,7 +281,7 @@ test('hard throws at every wall end at rest inside the arena', async (t) => {
   [[-1, 0], [1, 0], [0, 1], [0.7, -0.7]].forEach(([dx, dy], i) => {
     const [x, y] = centre(game, i);
     game.pointerDown(1, x, y, 0);
-    game.pointerMove(1, x + dx * 0.05, y + dy * 0.05, 2);
+    game.pointerMove(1, x + dx * 0.08, y + dy * 0.08, 2);
     game.pointerUp(1, 3);
   });
   run(game, 10);
@@ -322,15 +334,16 @@ test('rebuild flies loose parts home and leaves a held part in the hand', async 
   popGently(game, 0);
   popGently(game, 1, [-0.4, 0]);
   run(game, 2);
-  game.pointerDown(2, ...centre(game, 2), 0);
+  pull(game, 2, 2);
   game.rebuild();
   let homed = 0;
-  for (let i = 0; i < 180; i++) homed += game.step(FRAME).homed;
+  const homing = () => { for (let i = 0; i < 180; i++) homed += types(game.step(FRAME)).filter((e) => e === 'home').length; };
+  homing();
   assert.strictEqual(homed, 2);
   assert.deepStrictEqual(game.parts.map((p) => p.at), [true, true, false]);
   game.pointerUp(2, 1000);
   game.rebuild();
-  for (let i = 0; i < 180; i++) homed += game.step(FRAME).homed;
+  homing();
   assert.deepStrictEqual([homed, game.loose()], [3, 0]);
   game.parts.forEach((p, i) => close(pose(p), home[i], 1e-6));
 });
@@ -350,7 +363,7 @@ test('a moving finger leaves paint where its ray meets the wall or the ground', 
       const game = await play(t, ball(960, 540));
       const start = from ? onScreen(game, from) : centre(game, 0), end = onScreen(game, to);
       game.pointerDown(1, ...start, 0);
-      const stroke = game.pointerMove(1, ...end, 16);
+      const { stroke } = game.pointerMove(1, ...end, 16);
       if (!expected) return assert.strictEqual(stroke, null);
       const { u0, v0, u1, v1, ...rest } = stroke;
       assert.deepStrictEqual(rest, expected);
@@ -363,6 +376,185 @@ test('a moving finger leaves paint where its ray meets the wall or the ground', 
   }
   await t.test('nothing without a touch', async (t) => {
     const game = await play(t, ball(960, 540));
-    assert.strictEqual(game.pointerMove(1, 0, 0, 0), null);
+    assert.deepStrictEqual(game.pointerMove(1, 0, 0, 0), { stroke: null, events: [] });
+  });
+});
+
+// ---- damage ----
+const block = (m, extra) => ({ s: 'box', x: 960, y: 540, w: 200, h: 200, d: 200, c, m, ...extra });
+const boxOf = (...meshes) => meshes.reduce((b, mesh) => b.union(new THREE.Box3().setFromObject(mesh, true)), new THREE.Box3());
+const vertices = (part) => Array.from(part.mesh.geometry.attributes.position.array);
+// A fixed random with some spread: the same numbers in every run.
+const dice = (seed = 7) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+test('a press released without a pull is a bonk: the part stays on, loses health, and the events name it', async (t) => {
+  const game = await play(t, block('metal'));
+  const [part] = game.parts, [x, y] = centre(game, 0);
+  const down = game.pointerDown(1, x, y, 0);
+  assert.ok(down.part === part);
+  assert.deepStrictEqual([down.chunk, down.events], [null, []]);
+  assert.strictEqual(part.health, 1);
+  assert.deepStrictEqual(named(game, game.pointerUp(1, 50)), [{ type: 'dent', part: 0, material: 'metal' }]);
+  assert.deepStrictEqual([part.at, part.held, part.health, part.stage, part.material], [true, false, 0.9, 'dented', 'metal']);
+  assert.deepStrictEqual(types(bonk(game, 0)), ['bonk']); // a second hit changes no stage
+});
+
+test('the pull distance is 30 stage pixels', async (t) => {
+  for (const [px, off] of [[29, false], [31, true]]) {
+    await t.test(`${px} px ${off ? 'pops the part off' : 'leaves it on'}`, async (t) => {
+      const game = await play(t, block('metal'));
+      const [x, y] = centre(game, 0), [part] = game.parts;
+      game.pointerDown(1, x, y, 0);
+      game.pointerMove(1, x, y + px * 2 / STAGE[1], 16);
+      assert.deepStrictEqual([part.at, part.held, part.health], [!off, off, 1]);
+    });
+  }
+});
+
+test('each material cracks and breaks after its own number of bonks', async (t) => {
+  const rows = [['glass', 1, 2], ['soft', 2, 3], ['wood', 3, 5], ['plastic', 3, 6], ['metal', 5, 10], ['rubber', null, null]];
+  for (const [m, cracked, broken] of rows) {
+    await t.test(m, async (t) => {
+      const game = await play(t, block(m));
+      const first = { cracked: null, broken: null }, [part] = game.parts;
+      for (let n = 1; n <= (broken || 20); n++) {
+        bonk(game, 0);
+        if (part.stage in first) first[part.stage] ??= n;
+      }
+      assert.deepStrictEqual(first, { cracked, broken });
+      assert.deepStrictEqual([part.health, part.stage], broken ? [0, 'broken'] : [1, 'whole']);
+    });
+  }
+});
+
+test('an attached part hangs loose or holds on, then falls off with a kick on its last bonk', async (t) => {
+  const rows = [
+    ['cracked plastic', 'plastic', 3, true],
+    ['rubber', 'rubber', 2, false],
+  ];
+  for (const [label, m, holds, hangs] of rows) {
+    await t.test(`${label} holds ${holds} bonks`, async (t) => {
+      const game = await play(t, block(m));
+      const [part] = game.parts, home = part.mesh.position.clone(), turn = part.mesh.quaternion.clone();
+      for (let i = 0; i < holds; i++) assert.ok(!types(bonk(game, 0)).includes('fall'));
+      const sag = home.y - part.mesh.position.y, tilt = part.mesh.quaternion.angleTo(turn) * 180 / Math.PI;
+      assert.deepStrictEqual([part.at, game.loose()], [true, 0]);
+      if (hangs) assert.ok(sag > 0.01 && sag < 0.15 && tilt > 1 && tilt < 10, `sags ${sag}, tilts ${tilt}`);
+      else assert.deepStrictEqual([sag, tilt], [0, 0]);
+      const { health } = part;
+      assert.ok(types(bonk(game, 0)).includes('fall'));
+      assert.deepStrictEqual([part.at, part.held, game.loose()], [false, false, 1]);
+      if (hangs) assert.ok(part.health < health, 'the bonk that knocks it off does no damage');
+      const start = part.mesh.position.clone();
+      run(game, 0.1);
+      assert.ok(part.mesh.position.z > start.z + 0.05, 'no kick toward the viewer');
+      run(game, 5);
+      assert.ok(lowest(part) < 0.06);
+    });
+  }
+});
+
+test('a bonk pushes the surface in around the hit only where the material dents', async (t) => {
+  for (const [m, dents] of [['metal', true], ['plastic', true], ['wood', true], ['soft', true], ['glass', false], ['rubber', false]]) {
+    await t.test(m, async (t) => {
+      const game = await play(t, block(m));
+      const [part] = game.parts, before = vertices(part);
+      bonk(game, 0);
+      const after = vertices(part);
+      if (!dents) return assert.deepStrictEqual(after, before);
+      let deepest = 0, back = 0;
+      for (let i = 0; i < before.length; i += 3) {
+        const [x, y, z] = before.slice(i, i + 3), inward = z - after[i + 2];
+        const moved = Math.hypot(after[i] - x, after[i + 1] - y, inward);
+        assert.ok(inward >= -1e-6, `a vertex moved outward by ${-inward}`);
+        if (z > 0.99 && Math.hypot(x, y) < 0.4) deepest = Math.max(deepest, inward);
+        if (z < -0.99) back = Math.max(back, moved);
+      }
+      assert.ok(deepest > 0.03, `deepest ${deepest}`);
+      assert.ok(back < 1e-6, `the far side moved ${back}`);
+    });
+  }
+});
+
+test('a broken part becomes chunks that fill its place, then rest on the ground inside the arena', async (t) => {
+  const rows = [['plastic', 3, 4], ['metal', 2, 3], ['glass', 6, 8], ['wood', 2, 3], ['soft', 4, 6]];
+  const shapes = [['box', {}], ['pane', { d: 20 }], ['ball', { s: 'ball', r: 90 }], ['disc', { s: 'disc', r: 90, d: 30 }], ['poly', { s: 'poly', pts: WEDGE }]];
+  for (const [m, min, max] of rows) for (const [shape, extra] of shapes) {
+    await t.test(`${m} ${shape}`, async (t) => {
+      const game = await playWith(t, dice(), block(m, extra));
+      const [part] = game.parts;
+      let before, last;
+      for (let i = 0; i < 10 && part.stage !== 'broken'; i++) { before = boxOf(part.mesh); last = types(bonk(game, 0)); }
+      assert.ok(last.includes('break'));
+      assert.strictEqual(part.mesh.visible, false);
+      assert.ok(part.chunks.length >= min && part.chunks.length <= max, `${part.chunks.length} chunks`);
+      const pieces = boxOf(...part.chunks.map((k) => k.mesh));
+      close([...pieces.min.toArray(), ...pieces.max.toArray()], [...before.min.toArray(), ...before.max.toArray()], 0.3);
+      run(game, 10);
+      const rested = part.chunks.map(place);
+      run(game, 1);
+      part.chunks.forEach((k, i) => { close(place(k), rested[i], 0.01); assertInArena(game, k); });
+      assert.ok(Math.min(...part.chunks.map(lowest)) < 0.06 && boxOf(...part.chunks.map((k) => k.mesh)).max.y < 2.2, 'not on the ground');
+    });
+  }
+});
+
+test('a finger picks up a chunk, carries it and drops it', async (t) => {
+  const game = await playWith(t, dice(), block('glass'));
+  bonk(game, 0);
+  bonk(game, 0);
+  run(game, 6);
+  const [part] = game.parts, aim = onScreen(game, part.chunks[0].mesh.position);
+  const { chunk, part: owner } = game.pointerDown(1, ...aim, 0);
+  assert.ok(part.chunks.includes(chunk) && owner === part);
+  assert.strictEqual(chunk.held, false);
+  const others = part.chunks.filter((k) => k !== chunk).map(place), grip = onScreen(game, chunk.mesh.position);
+  game.pointerMove(1, 0, 0.3, 16);
+  assert.strictEqual(chunk.held, true);
+  close(onScreen(game, chunk.mesh.position), [grip[0] - aim[0], 0.3 + grip[1] - aim[1]], 0.02);
+  assert.deepStrictEqual(part.chunks.filter((k) => k !== chunk).map(place), others);
+  game.pointerUp(1, 500);
+  run(game, 5);
+  assert.ok(!chunk.held && lowest(chunk) < 0.5);
+});
+
+test('a bonk makes a loose part or a chunk hop', async (t) => {
+  await t.test('a loose part', async (t) => {
+    const game = await play(t, block('rubber'));
+    popGently(game, 0);
+    run(game, 6);
+    const [part] = game.parts, rest = lowest(part);
+    bonk(game, 0);
+    run(game, 0.15);
+    assert.ok(lowest(part) > rest + 0.1, `rose ${lowest(part) - rest}`);
+  });
+  await t.test('a chunk', async (t) => {
+    const game = await playWith(t, dice(), block('glass'));
+    bonk(game, 0);
+    bonk(game, 0);
+    run(game, 6);
+    const hit = bonk(game, 0, onScreen(game, game.parts[0].chunks[0].mesh.position));
+    const { chunk } = hit, rest = chunk.mesh.position.y;
+    assert.deepStrictEqual(named(game, hit), [{ type: 'bonk', part: 0, material: 'glass' }]);
+    run(game, 0.15);
+    assert.ok(chunk.mesh.position.y > rest + 0.1);
+  });
+});
+
+test('the wrench makes every part whole again, at home', async (t) => {
+  const hits = [['metal', 1], ['plastic', 3], ['plastic', 4], ['glass', 2], ['soft', 3], ['rubber', 3], ['wood', 0]];
+  const game = await playWith(t, dice(), ...hits.map(([m], i) => ({ s: 'box', x: 480 + i * 160, y: 500, w: 100, h: 120, a: 0.2, c, m })));
+  const pose = ({ mesh }) => [...mesh.position.toArray(), ...mesh.quaternion.toArray()];
+  const home = game.parts.map(pose), shape = game.parts.map(vertices);
+  hits.forEach(([, n], i) => { for (let k = 0; k < n; k++) bonk(game, i); });
+  assert.deepStrictEqual(game.parts.map((p) => p.stage), ['dented', 'cracked', 'cracked', 'broken', 'broken', 'whole', 'whole']);
+  run(game, 3);
+  game.rebuild();
+  run(game, 3);
+  assert.strictEqual(game.loose(), 0);
+  game.parts.forEach((p, i) => {
+    assert.deepStrictEqual([p.at, p.health, p.stage, p.chunks, p.mesh.visible], [true, 1, 'whole', [], true]);
+    close(pose(p), home[i], 1e-6);
+    assert.deepStrictEqual(vertices(p), shape[i]);
   });
 });

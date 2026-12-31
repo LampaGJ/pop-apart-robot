@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir _site
           cp pop-apart-robot.html _site/index.html
-          cp engine.js engine3d.js _site/
+          cp engine.js damage.js engine3d.js _site/
           cp -R objects vendor _site/
       - uses: actions/configure-pages@v6.0.0
       - uses: actions/upload-pages-artifact@v5.0.1

@@ -15,6 +15,9 @@ npm install --ignore-scripts --no-audit --no-fund --save-exact \
 cat > entry.mjs <<'JS'
 export * as THREE from 'three';
 export { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+export { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+export { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
+export { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 export { default as RAPIER } from '@dimforge/rapier3d-compat';
 JS
 mkdir -p "$repo/vendor"

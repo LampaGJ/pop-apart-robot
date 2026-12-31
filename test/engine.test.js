@@ -17,6 +17,10 @@ const fixture = (id = 'fixture') => ({
     ...[500, 700, 900, 1100, 1300].map((x) => box(x, 1000, 80, 60)),
   ],
 });
+// Fills the empty top of the fixture with small boxes until it has n parts.
+const crowd = (def, n) => {
+  for (let i = 0; def.parts.length < n; i++) def.parts.push(box(440 + (i % 10) * 100, 150 + Math.floor(i / 10) * 60, 80, 40));
+};
 const world = (def = fixture()) => PopApart.createWorld(def, { random });
 const run = (w, seconds) => {
   let homed = 0;
@@ -133,7 +137,9 @@ test('a touch just outside a part still grabs it', async (t) => {
 test('validate', async (t) => {
   const rows = [
     ['a bad id', (d) => { d.id = 'Bad_Id'; }, /id/],
-    ['7 parts', (d) => { d.parts.pop(); }, /8 to 30/],
+    ['7 parts', (d) => { d.parts.pop(); }, /8 to 60/],
+    ['61 parts', (d) => { crowd(d, 61); }, /8 to 60/],
+    ['an unknown material', (d) => { d.parts[0].m = 'jelly'; }, /part 0: .*plastic, metal, glass, rubber, wood, soft/],
     ['a part outside the home bounds', (d) => { d.parts[0].x = 400; }, /bounds/],
     ['a bad colour', (d) => { d.parts[0].c = 'red'; }, /colou?r/],
     ['a too-small part', (d) => { d.parts[1].r = 27; }, /small/],
@@ -153,6 +159,18 @@ test('validate', async (t) => {
       spoil(d);
       assert.match(PopApart.validate(d).join('\n'), message);
       assert.throws(() => PopApart.define(d), message);
+    });
+  }
+  const accepted = [
+    ...['plastic', 'metal', 'glass', 'rubber', 'wood', 'soft'].map((m) => [`the material ${m}`, (d) => { d.parts[0].m = m; }]),
+    ['a buried part that is inside on purpose', (d) => { d.parts[1] = { s: 'ball', x: 500, y: 600, r: 40, c: '#00ff00', inside: true }; }],
+    ['60 parts', (d) => { crowd(d, 60); }],
+  ];
+  for (const [label, change] of accepted) {
+    await t.test(`accepts ${label}`, () => {
+      const d = fixture();
+      change(d);
+      assert.deepStrictEqual(PopApart.validate(d), []);
     });
   }
   await t.test('accepts a disc, and depths at the edge of the range', () => {

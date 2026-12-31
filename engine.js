@@ -7,6 +7,16 @@ const INK = '#2b2b3a', GROUPS = ['robot', 'vehicle', 'thing'], QUARTER = Math.PI
 const HOME = { x0: 380, y0: 100, x1: 1540, y1: 1040 }, GROUND = 1030, EPS = 1e-6;
 // Depth in stage pixels, positive toward the viewer. The flat view ignores it.
 const DEEP = 320, THICK = { box: 140, poly: 140, disc: 60 };
+// What each material does. hp: bonks to break it; dent: how deep a bonk pushes in; chunks: fewest and most pieces;
+// bounce: restitution; rough, metal, opacity: its look in the 3D view.
+const MATERIALS = {
+  plastic: { hp: 6, dent: 0.5, chunks: [3, 4], bounce: 0.3, rough: 0.5, metal: 0, opacity: 1 },
+  metal: { hp: 10, dent: 1, chunks: [2, 3], bounce: 0.2, rough: 0.28, metal: 0.1, opacity: 1 },
+  glass: { hp: 2, dent: 0, chunks: [6, 8], bounce: 0.1, rough: 0.1, metal: 0, opacity: 0.45 },
+  rubber: { hp: Infinity, dent: 0, chunks: [0, 0], bounce: 0.8, rough: 0.95, metal: 0, opacity: 1 },
+  wood: { hp: 5, dent: 0.2, chunks: [2, 3], bounce: 0.25, rough: 0.95, metal: 0, opacity: 1 },
+  soft: { hp: 3, dent: 1.5, chunks: [4, 6], bounce: 0.05, rough: 0.95, metal: 0, opacity: 1 },
+};
 const objects = [];
 const num = Number.isFinite;
 const round = (p) => p.s === 'ball' || p.s === 'disc';
@@ -63,7 +73,7 @@ function validate(def) {
   if (typeof def.name !== 'string' || !def.name) out.push('name must be a non-empty string');
   if (!GROUPS.includes(def.group)) out.push('group must be one of ' + GROUPS.join(', '));
   if (!Array.isArray(def.parts)) return out.concat('parts must be an array');
-  if (def.parts.length < 8 || def.parts.length > 30) out.push('parts must number 8 to 30');
+  if (def.parts.length < 8 || def.parts.length > 60) out.push('parts must number 8 to 60');
   let lowest = -Infinity;
   const solids = [];
   def.parts.forEach((p, i) => {
@@ -72,6 +82,7 @@ function validate(def) {
     const placed = num(p.x) && num(p.y) && (p.a === undefined || num(p.a));
     if (!placed) bad('x, y and a must be finite numbers');
     if (typeof p.c !== 'string' || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.c)) bad('colour c must be #rgb or #rrggbb');
+    if (p.m !== undefined && !Object.hasOwn(MATERIALS, p.m)) bad('material m must be one of ' + Object.keys(MATERIALS).join(', '));
     const shape = shapeProblems(p);
     shape.forEach(bad);
     // Size problems still leave a measurable outline; missing numbers do not.
@@ -86,11 +97,12 @@ function validate(def) {
     if (p.d < 16) return bad('thickness d must be 16 or more');
     const q = solidBox(p);
     if (q.z0 < -DEEP - EPS || q.z1 > DEEP + EPS) bad('outside the depth range (z -320..+320)');
-    solids.push({ i, q });
+    solids.push({ i, q, meant: p.inside === true }); // meant: this part is inside another on purpose
   });
   solids.forEach((a, n) => solids.forEach((b, m) => {
+    if (n === m || a.meant || !inside(a.q, b.q)) return;
     // Two equal boxes hold each other; report that pair once.
-    if (n !== m && inside(a.q, b.q) && !(n < m && inside(b.q, a.q))) out.push(`part ${a.i} is buried inside part ${b.i}`);
+    if (!inside(b.q, a.q) || (n > m && !b.meant)) out.push(`part ${a.i} is buried inside part ${b.i}`);
   }));
   if (num(lowest) && (lowest < GROUND - EPS || lowest > FLOOR + EPS)) out.push('ground: the lowest point must be between y=1030 and y=1040, so the object stands on the ground');
   return out;
@@ -294,7 +306,7 @@ function draw(ctx, world) {
 }
 
 const api = {
-  W, H, FLOOR, PAD, objects, define, validate, get, createWorld, pointerDown, pointerMove, pointerUp,
+  W, H, FLOOR, PAD, MATERIALS, objects, define, validate, get, createWorld, pointerDown, pointerMove, pointerUp,
   rebuild, step, loose, draw, drawDef, bounds, thickness,
 };
 root.PopApart = api;

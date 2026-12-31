@@ -26,6 +26,7 @@ button:active{transform:scale(.9)}
 <button id="toggle" class="tool" aria-label="Shelf">🧩</button><button id="wipe" class="tool" aria-label="Wipe paint">🧽</button><button id="fix" class="tool" aria-label="Rebuild">🔧</button></div>
 <script src="vendor/pop-apart-vendor.js"></script>
 <script src="engine.js"></script>
+<script src="damage.js"></script>
 <script src="engine3d.js"></script>
 <!-- object files: one script tag per line, shelf order -->
 <script src="objects/robot.js"></script>
@@ -45,7 +46,7 @@ let solid=params.get('flat')==='1'?null:openSolid();
 function openSolid(){
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
   try{
-    const {THREE,RoundedBoxGeometry,RAPIER}=PopApartVendor;
+    const {THREE}=PopApartVendor;
     const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
     renderer.setPixelRatio(1);renderer.setSize(W,H,false);
     renderer.shadowMap.enabled=true;
@@ -61,7 +62,7 @@ function openSolid(){
       show(def){
         if(!this.ready)return;
         if(this.game)this.game.dispose();
-        this.game=PopApart3D.createGame({THREE,RoundedBoxGeometry,RAPIER,def});
+        this.game=PopApart3D.createGame({...PopApartVendor,def});
         for(const [name,plane] of Object.entries(this.game.paint)){
           const sheet=this.sheets[name]??=this.sheet(name,plane);
           plane.mesh.material.map=sheet.tex;plane.mesh.material.opacity=.85;}},
@@ -71,15 +72,22 @@ function openSolid(){
         pen.beginPath();pen.moveTo(s.u0*width,(1-s.v0)*height);pen.lineTo(s.u1*width,(1-s.v1)*height);pen.stroke();
         tex.needsUpdate=true;},
       wipe(){for(const {pen,tex,width,height} of Object.values(this.sheets)){pen.clearRect(0,0,width,height);tex.needsUpdate=true;}},
-      // Render check: one finger per part, all let go at once, then ten seconds of play before the first frame,
-      // because headless Chrome draws too few frames for the parts to land.
+      // Render checks. Headless Chrome draws too few frames for loose things to land, so each check ends
+      // with ten seconds of play before the first frame.
+      settle(){for(let i=0;i<600;i++)this.game.step(1/60);},
+      // ?bonk=<part>:<count>,... hits the middle of each part's front.
+      bonk(list){
+        for(const [i,count] of list.split(',').map(s=>s.split(':').map(Number))){
+          const part=this.game.parts[i];
+          for(let n=0;part&&n<count;n++)this.game.bonk(part);}},
+      // ?scatter=1: one finger per part flicks it up and off, and all let go at once.
       scatter(){
         const g=this.game;let id=0;
         for(const p of g.parts){
           const at=p.mesh.position.clone().project(g.view.camera);
-          while(p.at&&g.pointerDown(id++,at.x,at.y,0).part);}
-        while(id>0)g.pointerUp(--id,0);
-        for(let i=0;i<600;i++)g.step(1/60);},
+          while(p.at&&g.pointerDown(id,at.x,at.y,0).part){
+            g.pointerMove(id,at.x+(Math.random()-.5)*.1,at.y+.08,30);id++;}}
+        while(id>0)g.pointerUp(--id,30);},
       draw(){renderer.render(this.game.view.scene,this.game.view.camera);}};
   }catch(err){console.warn('No 3D view, showing the flat view:',err);return null;}}
 const shelf=document.getElementById('shelf'),grid=document.getElementById('grid');
@@ -98,6 +106,36 @@ function pop(){if(!ac)return;const t=ac.currentTime,o=ac.createOscillator(),g=ac
   o.frequency.setValueAtTime(400+Math.random()*500,t);o.frequency.exponentialRampToValueAtTime(90,t+.18);
   g.gain.setValueAtTime(.3,t);g.gain.exponentialRampToValueAtTime(.001,t+.2);
   o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.21);}
+// One note that slides from f0 to f1, and one puff of filtered noise; both fade out over `long` seconds.
+function fade(node,vol,long,late){const t=ac.currentTime+late,g=ac.createGain();
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+long);
+  node.connect(g);g.connect(ac.destination);return t;}
+function note(type,f0,f1,long,vol,late=0){const o=ac.createOscillator(),t=fade(o,vol,long,late);o.type=type;
+  o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+long);o.start(t);o.stop(t+long);}
+let hiss;
+function puff(filter,freq,long,vol,late=0){
+  if(!hiss){hiss=ac.createBuffer(1,ac.sampleRate/2,ac.sampleRate);const d=hiss.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}
+  const n=ac.createBufferSource(),f=ac.createBiquadFilter();n.buffer=hiss;f.type=filter;f.frequency.value=freq;n.connect(f);
+  const t=fade(f,vol,long,late);n.start(t);n.stop(t+long);}
+const THUD={
+  metal(){note('triangle',620,560,.28,.16);note('sine',1490,1420,.2,.07);},
+  glass(){note('sine',2300,2100,.16,.14);},
+  rubber(){note('sine',170,330,.16,.25);},
+  wood(){note('triangle',330,190,.09,.3);},
+  soft(){puff('lowpass',380,.12,.4);},
+  plastic(){note('sine',210,95,.13,.35);}};
+const CRUNCH={glass:['highpass',3600],metal:['bandpass',1500],soft:['lowpass',480],wood:['bandpass',900],plastic:['bandpass',1800]};
+function sound({type,material}){
+  if(!ac)return;
+  if(type==='bonk'||type==='dent')THUD[material]();
+  else if(type==='crack'){puff(material==='soft'?'lowpass':'highpass',material==='soft'?700:2200,.05,.35);THUD[material]();}
+  else if(type==='break'){
+    const [filter,freq]=CRUNCH[material];
+    for(const late of [0,.07,.13])puff(filter,freq*(1+late),.14,.3,late);
+    if(material==='glass')for(const late of [.03,.09,.16])note('sine',1900+Math.random()*1500,1800,.14,.08,late);
+    else note('sine',160,70,.18,.25);}
+  else pop();}
+const hear=({events})=>events.forEach(sound);
 
 // Multi-touch: one grab per pointerId. A grab holds a part, or paints a rainbow line on empty space.
 let world;
@@ -124,11 +162,12 @@ if(solid){
     if(!solid?.game)return;
     try{canvas.setPointerCapture(e.pointerId);}catch(_){}
     hues.set(e.pointerId,Math.random()*360);
-    if(solid.game.pointerDown(e.pointerId,...ndc(e),performance.now()).popped)pop();});
+    hear(solid.game.pointerDown(e.pointerId,...ndc(e),performance.now()));});
   canvas.addEventListener('pointermove',e=>{
-    const s=solid?.game?.pointerMove(e.pointerId,...ndc(e),performance.now());
+    if(!solid?.game)return;
+    const r=solid.game.pointerMove(e.pointerId,...ndc(e),performance.now()),s=r.stroke;hear(r);
     if(s)solid.stroke(s,s.color||rainbow(e.pointerId));});
-  const drop=e=>{hues.delete(e.pointerId);solid?.game?.pointerUp(e.pointerId,performance.now());};
+  const drop=e=>{hues.delete(e.pointerId);if(solid?.game)hear(solid.game.pointerUp(e.pointerId,performance.now()));};
   canvas.addEventListener('pointerup',drop);canvas.addEventListener('pointercancel',drop);}
 addEventListener('contextmenu',e=>e.preventDefault());
 
@@ -163,7 +202,10 @@ show(PopApart.get(params.get('object'))||PopApart.objects[0]);
 if(params.get('shelf')==='1')openShelf(true);
 if(solid)PopApartVendor.RAPIER.init().then(()=>{
   solid.ready=true;solid.show(current);
-  if(params.get('scatter')==='1')solid.scatter();
+  const hits=params.get('bonk'),scatter=params.get('scatter')==='1';
+  if(hits)solid.bonk(hits);
+  if(scatter)solid.scatter();
+  if(hits||scatter)solid.settle();
 }).catch(err=>{console.warn('No 3D physics, showing the flat view:',err);solid.canvas.replaceWith(cv);solid=null;});
 
 function draw(){
@@ -177,7 +219,7 @@ let last=performance.now();
 function frame(now){
   if(solid){
     if(solid.game){
-      for(let n=solid.game.step(Math.min(Math.max(now-last,0)/1000,1/30)).homed;n>0;n--)pop();
+      hear(solid.game.step(Math.min(Math.max(now-last,0)/1000,1/30)));
       solid.draw();window.__popApartReady=true;}
     last=now;requestAnimationFrame(frame);return;}
   const dt=Math.min(Math.max(now-last,0)/1000,.033);last=now;
