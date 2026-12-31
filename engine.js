@@ -5,12 +5,16 @@
 const W = 1920, H = 1080, FLOOR = 1040, PAD = 24;
 const INK = '#2b2b3a', GROUPS = ['robot', 'vehicle', 'thing'], QUARTER = Math.PI / 2;
 const HOME = { x0: 380, y0: 100, x1: 1540, y1: 1040 }, GROUND = 980, EPS = 1e-6;
+// Depth in stage pixels, positive toward the viewer. The flat view ignores it.
+const DEEP = 320, THICK = { box: 140, poly: 140, disc: 60 };
 const objects = [];
 const num = Number.isFinite;
+const round = (p) => p.s === 'ball' || p.s === 'disc';
+const thickness = (p) => (p.s === 'ball' ? 2 * p.r : p.d ?? THICK[p.s]);
 
 // Outline extents of a part around its centre, at angle a.
 function extents(p, a) {
-  if (p.s === 'ball') return { x0: -p.r, y0: -p.r, x1: p.r, y1: p.r };
+  if (round(p)) return { x0: -p.r, y0: -p.r, x1: p.r, y1: p.r };
   const pts = p.s === 'poly' ? p.pts : [[-p.w / 2, -p.h / 2], [p.w / 2, -p.h / 2], [p.w / 2, p.h / 2], [-p.w / 2, p.h / 2]];
   const c = Math.cos(a), s = Math.sin(a);
   const xs = pts.map(([x, y]) => x * c - y * s), ys = pts.map(([x, y]) => x * s + y * c);
@@ -20,6 +24,11 @@ function homeBox(p) {
   const e = extents(p, p.a || 0);
   return { x0: p.x + e.x0, y0: p.y + e.y0, x1: p.x + e.x1, y1: p.y + e.y1 };
 }
+function solidBox(p) {
+  const z = p.z || 0, half = thickness(p) / 2;
+  return { ...homeBox(p), z0: z - half, z1: z + half };
+}
+const inside = (a, b) => ['x', 'y', 'z'].every((k) => a[k + '0'] >= b[k + '0'] - EPS && a[k + '1'] <= b[k + '1'] + EPS);
 function bounds(def) {
   const b = def.parts.map(homeBox);
   return {
@@ -34,9 +43,9 @@ function shapeProblems(p) {
     if (!num(p.w) || !num(p.h)) return ['box needs finite w and h'];
     return p.w < 20 || p.h < 20 || Math.max(p.w, p.h) < 60 ? ['box is too small (sides 20+, longer side 60+)'] : [];
   }
-  if (p.s === 'ball') {
-    if (!num(p.r)) return ['ball needs a finite r'];
-    return p.r < 28 ? ['ball is too small (r 28+)'] : [];
+  if (round(p)) {
+    if (!num(p.r)) return [`${p.s} needs a finite r`];
+    return p.r < 28 ? [`${p.s} is too small (r 28+)`] : [];
   }
   if (p.s === 'poly') {
     if (!Array.isArray(p.pts) || p.pts.length < 3 || p.pts.length > 12) return ['poly needs 3 to 12 points'];
@@ -44,7 +53,7 @@ function shapeProblems(p) {
     const e = extents(p, 0), w = e.x1 - e.x0, h = e.y1 - e.y0;
     return Math.min(w, h) < 20 || Math.max(w, h) < 60 ? ['poly is too small (short side 20+, long side 60+)'] : [];
   }
-  return ['s must be box, ball or poly'];
+  return ['s must be box, ball, disc or poly'];
 }
 
 function validate(def) {
@@ -56,6 +65,7 @@ function validate(def) {
   if (!Array.isArray(def.parts)) return out.concat('parts must be an array');
   if (def.parts.length < 8 || def.parts.length > 30) out.push('parts must number 8 to 30');
   let lowest = -Infinity;
+  const solids = [];
   def.parts.forEach((p, i) => {
     const bad = (msg) => out.push(`part ${i}: ${msg}`);
     if (!p || typeof p !== 'object') return bad('must be an object');
@@ -71,7 +81,17 @@ function validate(def) {
       bad('outside the home bounds (x 380..1540, y 100..1040)');
     }
     lowest = Math.max(lowest, b.y1);
+    const deep = ['z', 'd'].filter((k) => p[k] !== undefined && !num(p[k]));
+    if (deep.length) return bad(`${deep.join(' and ')} must be finite when present`);
+    if (p.d < 16) return bad('thickness d must be 16 or more');
+    const q = solidBox(p);
+    if (q.z0 < -DEEP - EPS || q.z1 > DEEP + EPS) bad('outside the depth range (z -320..+320)');
+    solids.push({ i, q });
   });
+  solids.forEach((a, n) => solids.forEach((b, m) => {
+    // Two equal boxes hold each other; report that pair once.
+    if (n !== m && inside(a.q, b.q) && !(n < m && inside(b.q, a.q))) out.push(`part ${a.i} is buried inside part ${b.i}`);
+  }));
   if (num(lowest) && (lowest < GROUND - EPS || lowest > FLOOR + EPS)) out.push('ground: the lowest point must be between y=980 and y=1040');
   return out;
 }
@@ -112,7 +132,7 @@ function hit(world, x, y) {
     if (p.held) continue;
     const dx = x - p.x, dy = y - p.y, c = Math.cos(-p.a), s = Math.sin(-p.a);
     const lx = dx * c - dy * s, ly = dx * s + dy * c;
-    const touched = d.s === 'ball' ? Math.hypot(lx, ly) < d.r + PAD
+    const touched = round(d) ? Math.hypot(lx, ly) < d.r + PAD
       : d.s === 'box' ? Math.abs(lx) < d.w / 2 + PAD && Math.abs(ly) < d.h / 2 + PAD
       : nearEdge(d.pts, lx, ly);
     if (touched) return p;
@@ -241,7 +261,7 @@ function shape(ctx, d, x, y, a, alpha) {
   ctx.lineWidth = 7;
   ctx.lineJoin = 'round';
   ctx.beginPath();
-  if (d.s === 'ball') ctx.arc(0, 0, d.r, 0, 7);
+  if (round(d)) ctx.arc(0, 0, d.r, 0, 7);
   else if (d.s === 'box') ctx.roundRect(-d.w / 2, -d.h / 2, d.w, d.h, Math.max(0, Math.min(d.round ?? 22, d.w / 2, d.h / 2)));
   else { d.pts.forEach(([px, py]) => ctx.lineTo(px, py)); ctx.closePath(); }
   ctx.fill();
@@ -275,7 +295,7 @@ function draw(ctx, world) {
 
 const api = {
   W, H, FLOOR, PAD, objects, define, validate, get, createWorld, pointerDown, pointerMove, pointerUp,
-  rebuild, step, loose, draw, drawDef, bounds,
+  rebuild, step, loose, draw, drawDef, bounds, thickness,
 };
 root.PopApart = api;
 if (typeof module === 'object' && module.exports) module.exports = api;

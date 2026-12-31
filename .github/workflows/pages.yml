@@ -23,15 +23,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Test
-        run: node --test test/engine.test.js test/objects.test.js
+        run: node --test test/engine.test.js test/engine3d.test.js test/objects.test.js
       # The repo keeps no root index.html (the name is gitignored), so the
       # site's index.html is created here from the app file.
       - name: Build site
         run: |
           mkdir _site
           cp pop-apart-robot.html _site/index.html
-          cp engine.js _site/
-          cp -R objects _site/
+          cp engine.js engine3d.js _site/
+          cp -R objects vendor _site/
       - uses: actions/configure-pages@v6.0.0
       - uses: actions/upload-pages-artifact@v5.0.1
         with:

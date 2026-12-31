@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # One headless Chrome render of the page.  Usage: tools/render.sh <query> <out.png>
-# e.g. tools/render.sh 'object=robot' /tmp/robot.png ; tools/render.sh 'shelf=1' /tmp/shelf.png
+# e.g. tools/render.sh 'object=robot' /tmp/robot.png ; add '&flat=1' for the flat view ; tools/render.sh 'shelf=1' /tmp/shelf.png
 set -euo pipefail
 query="${1:?usage: render.sh <query> <out.png>}"
 out="${2:?usage: render.sh <query> <out.png>}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-"$chrome" --headless=new --disable-gpu --hide-scrollbars --window-size=1920,1080 \
+"$chrome" --headless=new --hide-scrollbars --window-size=1920,1080 \
   --virtual-time-budget=1500 --screenshot="$out" "file://$repo/pop-apart-robot.html?$query"

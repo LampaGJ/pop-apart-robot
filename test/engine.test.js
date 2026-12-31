@@ -117,10 +117,13 @@ test('a touch just outside a part still grabs it', async (t) => {
     ['box', 0, [570, 600], [590, 600]],
     ['ball', 1, [870, 600], [890, 600]],
     ['polygon', 2, [1100, 670], [1100, 690]],
+    ['disc', 1, [870, 600], [890, 600], { s: 'disc', x: 800, y: 600, r: 50, c: '#00ff00' }],
   ];
-  for (const [shape, i, near, far] of rows) {
+  for (const [shape, i, near, far, part] of rows) {
     await t.test(shape, () => {
-      const w = world();
+      const def = fixture();
+      if (part) def.parts[i] = part;
+      const w = world(def);
       assert.strictEqual(PopApart.pointerDown(w, 1, ...far, 0).part, null);
       assert.strictEqual(PopApart.pointerDown(w, 2, ...near, 0).part, w.parts[i]);
     });
@@ -136,6 +139,12 @@ test('validate', async (t) => {
     ['a too-small part', (d) => { d.parts[1].r = 27; }, /small/],
     ['a polygon with 2 points', (d) => { d.parts[2].pts = [[0, 0], [90, 90]]; }, /points/],
     ['a floating object', (d) => { d.parts.slice(3).forEach((p) => { p.y = 900; }); }, /ground/],
+    ['a thickness below 16', (d) => { d.parts[0].d = 15; }, /part 0: .*16/],
+    ['a depth that is not a number', (d) => { d.parts[0].z = '40'; }, /part 0: .*finite/],
+    ['a box deeper than the depth range', (d) => { Object.assign(d.parts[0], { z: 251, d: 140 }); }, /part 0: .*-320\.\.\+?320/],
+    ['a ball deeper than the depth range', (d) => { d.parts[1].z = -271; }, /part 1: .*-320\.\.\+?320/],
+    ['a disc that is too small', (d) => { d.parts[1] = { s: 'disc', x: 800, y: 600, r: 27, c: '#00ff00' }; }, /part 1: .*small/],
+    ['a part buried inside another', (d) => { d.parts[1] = { s: 'ball', x: 500, y: 600, r: 40, c: '#00ff00' }; }, /part 1 .*part 0/],
   ];
   for (const [label, spoil, message] of rows) {
     await t.test(`rejects ${label}`, () => {
@@ -145,6 +154,12 @@ test('validate', async (t) => {
       assert.throws(() => PopApart.define(d), message);
     });
   }
+  await t.test('accepts a disc, and depths at the edge of the range', () => {
+    const d = fixture();
+    d.parts[0] = box(500, 600, 100, 100, { z: 250, d: 140 });
+    d.parts[1] = { s: 'disc', x: 500, y: 600, r: 40, z: -312, d: 16, c: '#00ff00' };
+    assert.deepStrictEqual(PopApart.validate(d), []);
+  });
   await t.test('accepts the robot', () => {
     globalThis.PopApart = PopApart;
     require(path.join(__dirname, '..', 'objects', 'robot.js'));

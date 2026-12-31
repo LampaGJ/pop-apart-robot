@@ -7,7 +7,7 @@
 <style>
 html,body{margin:0;height:100%;background:#1b1b2f;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
-#c{display:block;width:1920px;height:1080px;touch-action:none}
+#stage>canvas{display:block;width:1920px;height:1080px;touch-action:none}
 button{position:absolute;border:8px solid #2b2b3a;background:#fff;touch-action:none;padding:0}
 button:active{transform:scale(.9)}
 .tool{top:30px;width:160px;height:160px;border-radius:40px;font-size:84px;line-height:1;z-index:2}
@@ -24,13 +24,30 @@ button:active{transform:scale(.9)}
 <div id="stage"><canvas id="c" width="1920" height="1080"></canvas>
 <div id="shelf" hidden><div id="grid"></div></div>
 <button id="toggle" class="tool" aria-label="Shelf">🧩</button><button id="wipe" class="tool" aria-label="Wipe paint">🧽</button><button id="fix" class="tool" aria-label="Rebuild">🔧</button></div>
+<script src="vendor/pop-apart-vendor.js"></script>
 <script src="engine.js"></script>
+<script src="engine3d.js"></script>
 <!-- object files: one script tag per line, shelf order -->
 <script src="objects/robot.js"></script>
 <!-- end of object files -->
 <script>
 const {W,H,FLOOR}=PopApart;
+const params=new URLSearchParams(location.search);
 const stage=document.getElementById('stage'),cv=document.getElementById('c'),ctx=cv.getContext('2d');
+// The 3D view is the default. ?flat=1, or no WebGL, leaves solid null and the flat view runs.
+const solid=params.get('flat')==='1'?null:openSolid();
+function openSolid(){
+  const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+  try{
+    const {THREE,RoundedBoxGeometry}=PopApartVendor;
+    const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+    renderer.setPixelRatio(1);renderer.setSize(W,H,false);
+    renderer.shadowMap.enabled=true;
+    cv.replaceWith(canvas);
+    return{canvas,renderer,view:null,
+      show(def){if(this.view)this.view.dispose();this.view=PopApart3D.createView({THREE,RoundedBoxGeometry,def});},
+      draw(){renderer.render(this.view.scene,this.view.camera);}};
+  }catch(err){console.warn('No 3D view, showing the flat view:',err);return null;}}
 const shelf=document.getElementById('shelf'),grid=document.getElementById('grid');
 // Paint layer: every drag leaves a stroke here; it is drawn under the object each frame.
 const paint=document.createElement('canvas');paint.width=W;paint.height=H;
@@ -65,11 +82,17 @@ cv.addEventListener('pointermove',e=>{
   pc.beginPath();pc.moveTo(s.x0,s.y0);pc.lineTo(s.x1,s.y1);pc.stroke();});
 function drop(e){hues.delete(e.pointerId);PopApart.pointerUp(world,e.pointerId,performance.now());}
 cv.addEventListener('pointerup',drop);cv.addEventListener('pointercancel',drop);
+// PART B STUBS: touch in 3D. The 3D canvas takes no part yet; these only stop browser gestures.
+if(solid){
+  solid.canvas.addEventListener('pointerdown',e=>{e.preventDefault();/* PART B: ray cast, pop and hold */});
+  solid.canvas.addEventListener('pointermove',()=>{/* PART B: drag and paint */});
+  for(const end of ['pointerup','pointercancel'])solid.canvas.addEventListener(end,()=>{/* PART B: let go and throw */});}
 addEventListener('contextmenu',e=>e.preventDefault());
 
 // Shelf: one picture tile per registered object.
 function show(def){
   world=PopApart.createWorld(def);hues.clear();
+  if(solid)solid.show(def);
   for(const t of grid.children)t.classList.toggle('current',t.dataset.id===def.id);}
 function openShelf(open){
   if(open)for(const id of hues.keys())PopApart.pointerUp(world,id,performance.now());
@@ -88,10 +111,10 @@ for(const def of PopApart.objects){
 
 const press=(id,action)=>document.getElementById(id).addEventListener('pointerdown',e=>{e.preventDefault();action();});
 press('toggle',()=>openShelf(shelf.hidden));
-press('fix',()=>PopApart.rebuild(world));
-press('wipe',()=>pc.clearRect(0,0,W,H));
+// PART B: rebuild and wipe do nothing in the 3D view yet.
+press('fix',()=>{if(!solid)PopApart.rebuild(world);});
+press('wipe',()=>{if(!solid)pc.clearRect(0,0,W,H);});
 
-const params=new URLSearchParams(location.search);
 show(PopApart.get(params.get('object'))||PopApart.objects[0]);
 if(params.get('shelf')==='1')openShelf(true);
 
@@ -103,7 +126,9 @@ function draw(){
   PopApart.draw(ctx,world);}
 
 let last=performance.now();
-function frame(now){const dt=Math.min(Math.max(now-last,0)/1000,.033);last=now;
+function frame(now){
+  if(solid){solid.draw();window.__popApartReady=true;requestAnimationFrame(frame);return;}
+  const dt=Math.min(Math.max(now-last,0)/1000,.033);last=now;
   for(let n=PopApart.step(world,dt).homed;n>0;n--)pop();
   draw();requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
