@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One headless Chrome render of the page.  Usage: tools/render.sh <query> <out.png>
 # e.g. tools/render.sh 'object=robot' /tmp/robot.png ; add '&flat=1' for the flat view ; tools/render.sh 'shelf=1' /tmp/shelf.png
+# add '&scatter=1' to see every part popped and lying on the ground
 set -euo pipefail
 query="${1:?usage: render.sh <query> <out.png>}"
 out="${2:?usage: render.sh <query> <out.png>}"
