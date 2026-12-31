@@ -22,6 +22,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
       - name: Test
         run: node --test test/engine.test.js test/engine3d.test.js test/objects.test.js
       # The repo keeps no root index.html (the name is gitignored), so the
