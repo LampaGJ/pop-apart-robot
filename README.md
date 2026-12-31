@@ -1,6 +1,6 @@
 # Pop-Apart Robot
 
-A take-apart toy for kids on a multi-touch screen, in 3D. Pick an object from the shelf. Touch it and a part pops off. Drag the part, throw it, and paint with it. Press the wrench and the object builds itself again.
+A break-and-fix toy for kids on a multi-touch screen, in 3D. Pick an object from the shelf. Tap a part to dent it, crack it and break it into pieces. Drag a part to pull it off, throw it, and paint with it. Press the wrench and everything is mended and built again.
 
 ## Play it
 
@@ -13,12 +13,14 @@ Open `pop-apart-robot.html` in a modern browser. There is nothing to install and
 ## How to play
 
 - **🧩** opens the shelf. Touch a picture to choose an object.
-- **Touch a part** to pop it off.
-- **Drag a part** to move it through the air. It leaves paint in its own colour.
+- **Tap a part** to hit it. It dents, then cracks and hangs loose, then falls off, then breaks into pieces you can pick up.
+- **Drag a part** to pull it off whole and move it through the air. It leaves paint in its own colour.
 - **Let go** to throw it. Parts fall, bounce and roll.
 - **Drag on empty space** to paint a rainbow line.
-- **🔧** sends every loose part back home.
+- **🔧** mends every part and sends it back home.
 - **🧽** wipes the paint.
+
+Parts are made of metal, glass, rubber, wood, plastic or something soft, and each takes hits in its own way: metal dents, glass shatters, rubber bounces and never breaks.
 
 Every finger works on its own, so several kids can play at once. The screen has no text.
 
