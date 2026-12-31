@@ -12,7 +12,7 @@ const DEEP = 320, THICK = { box: 140, poly: 140, disc: 60 };
 const MATERIALS = {
   plastic: { hp: 6, dent: 0.5, chunks: [3, 4], bounce: 0.3, rough: 0.5, metal: 0, opacity: 1 },
   metal: { hp: 10, dent: 1, chunks: [2, 3], bounce: 0.2, rough: 0.28, metal: 0.1, opacity: 1 },
-  glass: { hp: 2, dent: 0, chunks: [6, 8], bounce: 0.1, rough: 0.1, metal: 0, opacity: 0.45 },
+  glass: { hp: 2, dent: 0, chunks: [6, 8], bounce: 0.1, rough: 0.1, metal: 0, opacity: 0.78 },
   rubber: { hp: Infinity, dent: 0, chunks: [0, 0], bounce: 0.8, rough: 0.95, metal: 0, opacity: 1 },
   wood: { hp: 5, dent: 0.2, chunks: [2, 3], bounce: 0.25, rough: 0.95, metal: 0, opacity: 1 },
   soft: { hp: 3, dent: 1.5, chunks: [4, 6], bounce: 0.05, rough: 0.95, metal: 0, opacity: 1 },
