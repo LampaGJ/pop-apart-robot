@@ -4,7 +4,7 @@
 'use strict';
 const W = 1920, H = 1080, FLOOR = 1040, PAD = 24;
 const INK = '#2b2b3a', GROUPS = ['robot', 'vehicle', 'thing'], QUARTER = Math.PI / 2;
-const HOME = { x0: 380, y0: 100, x1: 1540, y1: 1040 }, GROUND = 980, EPS = 1e-6;
+const HOME = { x0: 380, y0: 100, x1: 1540, y1: 1040 }, GROUND = 1030, EPS = 1e-6;
 // Depth in stage pixels, positive toward the viewer. The flat view ignores it.
 const DEEP = 320, THICK = { box: 140, poly: 140, disc: 60 };
 const objects = [];
@@ -92,7 +92,7 @@ function validate(def) {
     // Two equal boxes hold each other; report that pair once.
     if (n !== m && inside(a.q, b.q) && !(n < m && inside(b.q, a.q))) out.push(`part ${a.i} is buried inside part ${b.i}`);
   }));
-  if (num(lowest) && (lowest < GROUND - EPS || lowest > FLOOR + EPS)) out.push('ground: the lowest point must be between y=980 and y=1040');
+  if (num(lowest) && (lowest < GROUND - EPS || lowest > FLOOR + EPS)) out.push('ground: the lowest point must be between y=1030 and y=1040, so the object stands on the ground');
   return out;
 }
 

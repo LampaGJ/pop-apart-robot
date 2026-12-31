@@ -139,6 +139,7 @@ test('validate', async (t) => {
     ['a too-small part', (d) => { d.parts[1].r = 27; }, /small/],
     ['a polygon with 2 points', (d) => { d.parts[2].pts = [[0, 0], [90, 90]]; }, /points/],
     ['a floating object', (d) => { d.parts.slice(3).forEach((p) => { p.y = 900; }); }, /ground/],
+    ['an object hovering just above the ground', (d) => { d.parts.slice(3).forEach((p) => { p.y = 990; }); }, /ground/],
     ['a thickness below 16', (d) => { d.parts[0].d = 15; }, /part 0: .*16/],
     ['a depth that is not a number', (d) => { d.parts[0].z = '40'; }, /part 0: .*finite/],
     ['a box deeper than the depth range', (d) => { Object.assign(d.parts[0], { z: 251, d: 140 }); }, /part 0: .*-320\.\.\+?320/],
